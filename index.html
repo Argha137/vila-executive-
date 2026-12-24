@@ -356,5 +356,76 @@ async function init(){
 }
 drawCal(); drawSummary(); drawBusyList(); init();
 </script>
+  <style>.d.pend:disabled{background:rgba(224,163,92,.35);color:var(--ink);opacity:1;text-decoration:none}</style>
+<script>
+let pend = new Set();
+function rebuildBusy(){
+  busy = new Set(); pend = new Set();
+  bookings.forEach(b => { let d = parse(b.in); const e = parse(b.out); while(d < e){ const k = iso(d); busy.add(k); if(b.status === "pending") pend.add(k); d.setDate(d.getDate()+1); } });
+}
+function drawCal(){
+  const cal = document.getElementById("cal"); cal.textContent = "";
+  document.getElementById("mt").textContent = view.toLocaleDateString("id-ID",{month:"long",year:"numeric"});
+  ["Min","Sen","Sel","Rab","Kam","Jum","Sab"].forEach(t => { const e=document.createElement("div"); e.className="dow"; e.textContent=t; cal.appendChild(e); });
+  for(let i=0;i<view.getDay();i++) cal.appendChild(document.createElement("div"));
+  const last = new Date(view.getFullYear(), view.getMonth()+1, 0).getDate();
+  for(let n=1;n<=last;n++){
+    const d = new Date(view.getFullYear(), view.getMonth(), n), k = iso(d);
+    const b = document.createElement("button"); b.className="d"; b.textContent=n;
+    const isBusy = busy.has(k);
+    const asOut = selIn && !selOut && k > selIn && rangeFree(selIn,k);
+    if(k < today || (isBusy && !asOut)){ b.disabled = true; if(isBusy) b.classList.add(pend.has(k) ? "pend" : "busy"); }
+    if(k===selIn || k===selOut) b.classList.add("sel");
+    else if(selIn && selOut && k>selIn && k<selOut) b.classList.add("in");
+    b.onclick = () => pick(k);
+    cal.appendChild(b);
+  }
+}
+function drawBusyList(){
+  const el = document.getElementById("busy-list"); el.textContent = "";
+  const up = bookings.filter(b => b.out >= today).sort((a,b) => a.in.localeCompare(b.in));
+  if(!up.length){ el.textContent = "Belum ada tanggal terisi."; return; }
+  const h = document.createElement("b"); h.textContent = "Sudah terisi:"; el.appendChild(h);
+  up.forEach(b => { const p = document.createElement("div"); p.textContent = fmt(b.in)+" pukul "+CHECKIN+" sampai "+fmt(b.out)+" pukul "+CHECKOUT+(b.status==="pending" ? " (menunggu konfirmasi pemilik)" : ""); el.appendChild(p); });
+}
+async function loadAvail(){
+  let r = await sb.from("availability").select("check_in,check_out,status");
+  if(r.error) r = await sb.from("availability").select("check_in,check_out");
+  if(r.data){ bookings = r.data.map(x => ({in:x.check_in,out:x.check_out,status:x.status})); refresh(); }
+}
+const hs = document.createElement("p"); hs.className = "note"; hs.id = "h-stat"; hs.setAttribute("role","status");
+document.getElementById("wa").after(hs);
+document.getElementById("wa").onclick = async () => {
+  const btn = document.getElementById("wa"), q = document.getElementById("qris");
+  const name = document.getElementById("g-name").value.trim(), tel = document.getElementById("g-tel").value.trim();
+  if(!name || !tel){ hs.textContent = "Isi nama dan nomor WhatsApp dulu."; return; }
+  btn.disabled = true; hs.textContent = "Memeriksa ketersediaan tanggal...";
+  let tercatat = false;
+  try{
+    if(sb){
+      const r = await sb.from("bookings").insert({name,tel,check_in:selIn,check_out:selOut,dp,status:"pending"});
+      if(r.error) throw r.error;
+      tercatat = true;
+    }
+  }catch(e){
+    if(/tanggal_bentrok/.test((e && e.message) || "")){
+      hs.textContent = "Maaf, tanggal ini sudah diajukan tamu lain dan sedang menunggu konfirmasi pemilik. Silakan pilih tanggal lain, atau coba lagi nanti kalau pengajuan itu batal.";
+      selIn = selOut = null; await loadAvail(); drawSummary(); return;
+    }
+  }
+  btn.disabled = false;
+  hs.textContent = tercatat ? "Tanggal Anda ditahan 24 jam. Silakan bayar DP lalu kirim bukti." : "Pesanan belum tercatat di sistem. Kirim bukti lewat WhatsApp.";
+  updDp(); q.hidden = false;
+  if(!qrDone && window.QRCode){ new QRCode(document.getElementById("qrbox"),{text:QRIS,width:240,height:240,correctLevel:QRCode.CorrectLevel.M}); qrDone = true; }
+  q.scrollIntoView({behavior:"smooth",block:"nearest"});
+};
+document.getElementById("wa2").onclick = () => {
+  const name = document.getElementById("g-name").value.trim();
+  const n = nights(selIn,selOut), t = n*PRICE, now = Date.now();
+  const m = `Halo, saya ${name}. Saya sudah membayar DP ${rp(dp)} untuk ${VILLA_NAME}.\nCheck-in: ${fmt(selIn)} pukul ${CHECKIN}\nCheck-out: ${fmt(selOut)} pukul ${CHECKOUT}\nLama: ${n} malam\nTotal: ${rp(t)}\nSisa: ${rp(Math.max(t-dp,0))}\nWaktu pesan: ${fmtAt(now)}\nBukti transfer saya lampirkan di chat ini.`;
+  location.href = "https://wa.me/"+WA_NUMBER+"?text="+encodeURIComponent(m);
+};
+if(sb) loadAvail();
+</script>
 </body>
 </html>
